@@ -9,10 +9,15 @@ import uuid
 import logging
 import bcrypt
 import jwt
+import secrets
+import httpx
+import csv
+import io
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional, Any
 
 from fastapi import FastAPI, APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import StreamingResponse
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, Field, EmailStr, ConfigDict
@@ -394,6 +399,123 @@ class ChangeMyPasswordBody(BaseModel):
     new_password: str
 
 
+class ForgotPasswordBody(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordBody(BaseModel):
+    token: str
+    new_password: str
+
+
+# --- Email (Emergent Resend) ---
+EMAIL_BASE_URL = "https://integrations.emergentagent.com"
+
+
+async def send_email(recipient: str, subject: str, html: str):
+    key = os.environ.get("EMERGENT_EMAIL_KEY")
+    from_name = os.environ.get("EMAIL_FROM_NAME", "IDGraph")
+    if not key:
+        logging.warning("EMERGENT_EMAIL_KEY not configured — skipping email send")
+        return None
+    payload = {
+        "to": [recipient],
+        "subject": subject,
+        "html": html,
+        "from_name": from_name,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.post(
+                f"{EMAIL_BASE_URL}/api/v1/email/send",
+                headers={"X-Email-Key": key},
+                json=payload,
+            )
+        resp.raise_for_status()
+        return resp.json()
+    except Exception as e:
+        logging.error(f"Email send failed: {e}")
+        return None
+
+
+def reset_email_html(name: str, link: str) -> str:
+    return f"""
+    <table width="100%" cellpadding="0" cellspacing="0" style="background:#f8f9fa;padding:32px 0;font-family:Arial,Helvetica,sans-serif;">
+      <tr><td align="center">
+        <table width="520" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #e4e4e7;border-radius:8px;overflow:hidden;">
+          <tr><td style="padding:28px 32px 12px 32px;">
+            <div style="font-size:22px;font-weight:800;letter-spacing:-0.5px;color:#09090b;">ID<span style="color:#E00073;">Graph</span></div>
+            <div style="font-size:11px;color:#71717a;letter-spacing:3px;text-transform:uppercase;margin-top:4px;">Redefinição de senha</div>
+          </td></tr>
+          <tr><td style="padding:12px 32px 24px 32px;color:#3f3f46;font-size:15px;line-height:1.6;">
+            <p>Olá, <strong>{name}</strong>.</p>
+            <p>Recebemos uma solicitação para redefinir a senha da sua conta no IDGraph. Clique no botão abaixo para escolher uma nova senha. O link expira em 60 minutos.</p>
+            <p style="text-align:center;margin:28px 0;">
+              <a href="{link}" style="background:#09090b;color:#ffffff;text-decoration:none;padding:14px 28px;border-radius:9999px;font-weight:700;font-size:14px;display:inline-block;">Redefinir minha senha</a>
+            </p>
+            <p style="font-size:13px;color:#71717a;">Se você não solicitou isso, ignore este email — sua senha atual permanecerá inalterada.</p>
+          </td></tr>
+          <tr><td style="padding:16px 32px;background:#fafafa;border-top:1px solid #e4e4e7;font-size:11px;color:#a1a1aa;text-align:center;">
+            © 2026 IDGraph — Sistema de Gestão para Gráficas
+          </td></tr>
+        </table>
+      </td></tr>
+    </table>
+    """
+
+
+@api_router.post("/auth/forgot-password")
+async def forgot_password(body: ForgotPasswordBody):
+    email = body.email.lower()
+    user = await db.users.find_one({"email": email})
+    # Always respond OK to prevent email enumeration
+    if user:
+        token = secrets.token_urlsafe(32)
+        expires_at = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+        await db.password_reset_tokens.insert_one({
+            "token": token,
+            "user_id": user["id"],
+            "expires_at": expires_at,
+            "used": False,
+            "created_at": now_iso(),
+        })
+        frontend_url = os.environ.get("FRONTEND_URL", "http://localhost:3000").rstrip("/")
+        link = f"{frontend_url}/reset-password?token={token}"
+        html = reset_email_html(user.get("name", "usuário"), link)
+        await send_email(email, "Redefinir senha — IDGraph", html)
+        logging.info(f"Password reset link generated for {email}: {link}")
+    return {"ok": True, "message": "Se o email existir, um link de redefinição foi enviado."}
+
+
+@api_router.post("/auth/reset-password")
+async def reset_password(body: ResetPasswordBody):
+    if len(body.new_password) < 4:
+        raise HTTPException(400, "Nova senha muito curta")
+    rec = await db.password_reset_tokens.find_one({"token": body.token, "used": False})
+    if not rec:
+        raise HTTPException(400, "Token inválido ou já utilizado")
+    try:
+        exp = datetime.fromisoformat(rec["expires_at"])
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        if exp <= datetime.now(timezone.utc):
+            raise HTTPException(400, "Token expirado")
+    except Exception:
+        raise HTTPException(400, "Token inválido")
+    user = await db.users.find_one({"id": rec["user_id"]})
+    if not user:
+        raise HTTPException(404, "Usuário não encontrado")
+    await db.users.update_one(
+        {"id": user["id"]},
+        {"$set": {"password_hash": hash_password(body.new_password)},
+         "$unset": {"locked_until": ""}}
+    )
+    await db.password_reset_tokens.update_one({"token": body.token}, {"$set": {"used": True}})
+    await db.verify_admin_attempts.delete_many({"user_id": user["id"]})
+    await log_audit(user, "password_reset_via_email", {})
+    return {"ok": True}
+
+
 @api_router.put("/auth/password")
 async def change_my_password(body: ChangeMyPasswordBody, current=Depends(get_current_user)):
     if len(body.new_password) < 4:
@@ -433,6 +555,31 @@ async def verify_admin(body: VerifyAdminBody, current=Depends(get_current_user))
 async def list_audit_logs(_=Depends(require_admin), limit: int = 200):
     docs = await db.audit_logs.find({}, {"_id": 0}).sort("timestamp", -1).to_list(min(limit, 1000))
     return docs
+
+
+@api_router.get("/audit-logs/export")
+async def export_audit_logs(_=Depends(require_admin)):
+    docs = await db.audit_logs.find({}, {"_id": 0}).sort("timestamp", -1).to_list(10000)
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["Data/Hora", "Usuário", "Email", "Papel", "Ação", "Detalhes"])
+    import json as _json
+    for l in docs:
+        writer.writerow([
+            l.get("timestamp", ""),
+            l.get("user_id", ""),
+            l.get("user_email", ""),
+            l.get("user_role", ""),
+            l.get("action", ""),
+            _json.dumps(l.get("details", {}), ensure_ascii=False),
+        ])
+    output.seek(0)
+    filename = f"idgraph-auditoria-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}.csv"
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @api_router.get("/users/locked")

@@ -19,7 +19,8 @@ Sistema completo para gestão de empresa gráfica com relatórios imprimíveis e
 - Pagamentos Stripe (Flow A, sandbox, BRL, DIY tax).
 
 ## Implementado (2026-02-04)
-- [x] Auth JWT (login, register, me, logout) + admin seed
+- [x] Auth JWT (login, register, me, logout) + admin seed (`admin@idgraph.com` / `admin123`)
+- [x] Alterar senha do próprio usuário (`PUT /api/auth/password`) + Recuperar senha por email (`/forgot-password` + `/reset-password` com token 1h via Resend/Emergent)
 - [x] Clientes CRUD + busca
 - [x] Orçamentos CRUD + status + conversão em Pedido
 - [x] Pedidos/OS CRUD + status produção + status pagamento
@@ -30,13 +31,9 @@ Sistema completo para gestão de empresa gráfica com relatórios imprimíveis e
 - [x] Relatórios (Vendas, Produção, Financeiro, Estoque) com botão Imprimir PDF
 - [x] Logo IDGraph CMYK
 - [x] Stripe checkout para pedidos (Flow A sandbox, BRL) + webhook idempotente
-- [x] Autorização por papel (RBAC):
-  - Financeiro, Relatórios e Usuários exclusivos para admin
-  - Operações críticas exigem confirmação por senha do admin (JWT 15 min)
-  - Modal de confirmação global + interceptor Axios com retry automático
-- [x] **Auditoria** completa: coleção `audit_logs` grava usuário/ação/detalhes/timestamp em cada operação crítica; página `/auditoria` (admin) com busca e filtros
-- [x] **Bloqueio de conta**: 5 tentativas erradas em 15 min bloqueiam a conta por 30 min; endpoint `/api/users/locked` lista bloqueados e `/api/users/{id}/unlock` desbloqueia. Login retorna 423 quando bloqueado.
-- [x] **Badge de sessão admin**: contador regressivo no sidebar enquanto a confirmação de 15 min está ativa, com botão para encerrar
+- [x] RBAC: Financeiro/Relatórios/Usuários exclusivos admin; operações críticas exigem confirmação por senha
+- [x] Auditoria com página `/auditoria`, contador de sessão admin, bloqueio automático após 5 tentativas erradas
+- [x] **Exportação CSV** da auditoria (`GET /api/audit-logs/export`) com botão na tela `/auditoria`
 
 ## Backlog / Próximos
 - P1: Emissão de recibos PDF por pedido

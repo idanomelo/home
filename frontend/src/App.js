@@ -19,6 +19,8 @@ import Relatorios from "@/pages/Relatorios";
 import Usuarios from "@/pages/Usuarios";
 import Auditoria from "@/pages/Auditoria";
 import PaymentSuccess, { PaymentCancel } from "@/pages/Payment";
+import ForgotPassword from "@/pages/ForgotPassword";
+import ResetPassword from "@/pages/ResetPassword";
 
 function ApiInterceptorBridge() {
   const { request } = useAdminConfirm();
@@ -35,6 +37,8 @@ function App() {
           <BrowserRouter>
             <Routes>
               <Route path="/login" element={<Login />} />
+              <Route path="/forgot-password" element={<ForgotPassword />} />
+              <Route path="/reset-password" element={<ResetPassword />} />
               <Route path="/payment/success" element={<PaymentSuccess />} />
               <Route path="/payment/cancel" element={<PaymentCancel />} />
               <Route element={<ProtectedRoute><Layout /></ProtectedRoute>}>

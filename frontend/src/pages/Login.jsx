@@ -82,6 +82,11 @@ export default function Login() {
             >
               {loading ? "Entrando..." : "Entrar no IDGraph"}
             </Button>
+            <div className="text-center">
+              <a href="/forgot-password" data-testid="forgot-password-link" className="text-sm text-zinc-500 hover:text-zinc-950 underline underline-offset-4">
+                Esqueci minha senha
+              </a>
+            </div>
           </form>
 
           <p className="text-xs text-zinc-400 mt-8">

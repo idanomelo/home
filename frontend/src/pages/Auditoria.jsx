@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import api from "@/lib/api";
+import api, { API } from "@/lib/api";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ScrollText, ShieldOff, Unlock, RefreshCw } from "lucide-react";
+import { ScrollText, ShieldOff, Unlock, RefreshCw, Download } from "lucide-react";
 import { toast } from "sonner";
 
 const ACTION_LABELS = {
@@ -63,6 +63,28 @@ export default function Auditoria() {
     }
   };
 
+  const exportar = async () => {
+    try {
+      const token = localStorage.getItem("idgraph_token");
+      const res = await fetch(`${API}/audit-logs/export`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error("fail");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `idgraph-auditoria-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success("CSV exportado");
+    } catch {
+      toast.error("Erro ao exportar CSV");
+    }
+  };
+
   const actions = useMemo(() => {
     const set = new Set(logs.map((l) => l.action));
     return Array.from(set);
@@ -85,9 +107,14 @@ export default function Auditoria() {
           <h1 className="text-4xl md:text-5xl font-bold tracking-tighter mt-2" style={{ fontFamily: "Outfit, sans-serif" }}>Auditoria</h1>
           <p className="text-zinc-500 mt-2">Registro de operações críticas e contas bloqueadas</p>
         </div>
+        <div className="flex gap-2 flex-wrap">
         <Button data-testid="refresh-audit-btn" onClick={load} variant="outline" className="rounded-full h-10">
           <RefreshCw size={14} className="mr-2" /> Atualizar
         </Button>
+        <Button data-testid="export-audit-btn" onClick={exportar} className="rounded-full h-10 bg-zinc-950 hover:bg-zinc-800">
+          <Download size={14} className="mr-2" /> Exportar CSV
+        </Button>
+        </div>
       </div>
 
       {locked.length > 0 && (
