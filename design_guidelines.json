@@ -1,0 +1,143 @@
+{
+  "project_name": "IDGraph",
+  "theme": "light",
+  "responsive": {
+    "breakpoint": "mobile-first",
+    "layout": "Mobile-first approach. All grids start as single-column (`grid-cols-1`) and scale up at `md` and `lg` breakpoints. The sidebar navigation should transform into a bottom tab bar or a cleanly animated hamburger menu on mobile. Heavy decorative visuals should be hidden on mobile viewports.",
+    "typography": "Fluid typography scaling. H1 headings max out at `text-4xl` on mobile and scale to `text-5xl` on desktop. Inputs and buttons must be large enough to avoid zoom (min 44px height).",
+    "overflow_guard": "Ensure `overflow-x-hidden` on main containers to prevent unintended horizontal scrolling. Use `w-full` and proper padding instead of fixed widths.",
+    "tap_targets": "Minimum 48x48px for all interactive elements (buttons, links, form inputs) on mobile."
+  },
+  "typography": {
+    "font_families": {
+      "headings": "'Outfit', sans-serif",
+      "body": "'Manrope', sans-serif",
+      "mono": "'JetBrains Mono', monospace"
+    },
+    "hierarchy": {
+      "h1": "text-4xl md:text-5xl font-bold tracking-tighter text-zinc-950",
+      "h2": "text-2xl md:text-3xl font-semibold tracking-tight text-zinc-900",
+      "h3": "text-xl md:text-2xl font-medium tracking-tight text-zinc-800",
+      "h4": "text-lg font-medium text-zinc-800",
+      "body": "text-base text-zinc-600 leading-relaxed",
+      "small": "text-sm text-zinc-500",
+      "overline": "text-xs font-bold uppercase tracking-[0.2em] text-zinc-500"
+    },
+    "rules": [
+      "NEVER use Inter for headings.",
+      "Headings must have tight letter spacing (`tracking-tight` or `tracking-tighter`).",
+      "Overlines must have wide tracking (`tracking-[0.2em]`).",
+      "Line height for headings must be tight (`leading-tight` or `leading-none`)."
+    ]
+  },
+  "colors": {
+    "archetype": "Swiss & High-Contrast with CMYK Accents",
+    "palette": {
+      "background": "#F8F9FA",
+      "surface": "#FFFFFF",
+      "text_primary": "#09090B",
+      "text_secondary": "#52525B",
+      "border": "#E4E4E7",
+      "primary": "#09090B",
+      "accents": {
+        "cyan": "#00BFFF",
+        "magenta": "#E00073",
+        "yellow": "#FFC107",
+        "black": "#18181B"
+      },
+      "functional": {
+        "success": "#10B981",
+        "warning": "#FFC107",
+        "error": "#EF4444",
+        "info": "#00BFFF"
+      }
+    },
+    "rules": [
+      "The UI should feel like a structured print document. 90% monochrome (white, zinc-100, zinc-900).",
+      "Color is strictly used for function and data visualization. Cyan (Orders), Magenta (Finance/Revenue), Yellow (Production/Warnings), Black (Text/Structure).",
+      "Hover states must have higher contrast and explicit text colors.",
+      "Never use full-screen gradients."
+    ]
+  },
+  "visual_enhancers": {
+    "surfaces": "Dashboard widgets should use flat solid backgrounds with sharp 1px borders (`border-zinc-200`) and subtle or zero box-shadows. Corners should be slightly rounded (`rounded-md` - 6px max).",
+    "glassmorphism": "Avoid in data-heavy dashboard sections. Use solid white backgrounds to ensure readability. Glassmorphism can be used for the sticky header if needed, but must have a 1px solid border at the bottom.",
+    "borders": "Expose the grid structure using `border-collapse` or subtle borders (`border-r border-b border-zinc-200`) for tabular data.",
+    "textures": "Subtle noise overlay can be applied to the login page background, but keep dashboard areas pristine and clean."
+  },
+  "components": {
+    "buttons": "Pill-shaped or slightly rounded rectangular buttons. Primary: Black background, white text. Secondary: White background, black border, black text. Distinct hover states (`hover:-translate-y-0.5 hover:shadow-md transition-all duration-200`).",
+    "cards": "Flat, 1px border, no shadow by default. Hover adds a subtle shadow (`shadow-sm`) and darkens the border.",
+    "forms": "Use Shadcn Form components. Inputs should have a 1px border, flat white background, and ring on focus (`focus:ring-2 focus:ring-zinc-950`).",
+    "tables": "Shadcn Table components. Dense spacing for efficiency. Row hover effect is mandatory (`hover:bg-zinc-50`).",
+    "kanban": "For the Produção (Production) module, use a clean column layout with draggable cards. Columns represent statuses (Aguardando, Imprimindo, Acabamento, Finalizado). Use CMYK accent colors for status tags.",
+    "charts": "Use Recharts (Shadcn Chart). Colors should map to the CMYK theme. Avoid standard generic pie charts; favor clear bar and line charts with tooltips.",
+    "logo": "Use a text-based logo 'IDGraph' combined with an icon representing CMYK color layers or overlapping print layers. Use Lucide React icons like `Layers` or `Printer` with layered color styling.",
+    "reports": "For PDF generation, structure a dedicated print view (`@media print`) that removes navigation and expands charts/tables to full width."
+  },
+  "grids": {
+    "dashboard_density": "High Density Grid. Base grid `grid-cols-1 md:grid-cols-3 lg:grid-cols-4`. Gap `gap-4` or `gap-6`.",
+    "bento_ratios": "Summary widgets: `col-span-1`. Main charts: `col-span-2 row-span-2` or `col-span-3`. Lists/Feeds: `col-span-1 row-span-2`.",
+    "rules": "Grid items must be direct children. Utilize `h-full` to ensure elements stretch to match their neighbors."
+  },
+  "layouts": {
+    "login": "Split screen layout. Left side: Clean minimal form. Right side: Impactful image of print shop production with an overlay and the IDGraph logo.",
+    "dashboard": "Persistent sidebar navigation (collapsible to icons on tablet, bottom bar on mobile). Sticky top header with breadcrumbs, search, and user profile.",
+    "modules": "Standardize layout for modules (Clientes, Orçamentos, etc.): Page Title + Actions (Add button) on top right. Filters bar below. Data Table/Kanban taking the remaining space."
+  },
+  "motion": {
+    "micro_interactions": "Hover states on all interactive elements. Buttons lift slightly (`-translate-y-[1px]`). Inputs get a smooth ring outline.",
+    "page_transitions": "Subtle fade-in and slide-up for page content mounting (`framer-motion` initial: `{ opacity: 0, y: 10 }`, animate: `{ opacity: 1, y: 0 }`).",
+    "staggered_lists": "Table rows and Kanban cards should stagger in when the component mounts."
+  },
+  "accessibility": {
+    "contrast": "Ensure all text meets minimum 4.5:1 contrast ratio. Use APCA guidelines.",
+    "focus": "All interactive elements must have visible focus rings (`focus-visible:ring-2 focus-visible:ring-zinc-950`).",
+    "motion_preference": "Respect `prefers-reduced-motion` for all framer-motion animations.",
+    "testing": "All interactive elements MUST include `data-testid` attribute (e.g., `data-testid=\"login-submit-button\"`)."
+  },
+  "media": {
+    "icons": "Use `lucide-react`. Consistent stroke width (1.5).",
+    "images": "Images are used sparingly in the dashboard (mainly avatars or product/stock thumbnails). High impact imagery is reserved for the login page."
+  },
+  "image_urls": [
+    {
+      "url": "https://images.unsplash.com/photo-1715154470884-1c2be0b0129f?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2OTV8MHwxfHNlYXJjaHwzfHxwcmludCUyMHNob3AlMjBwcm9kdWN0aW9ufGVufDB8fHx8MTc4MzIxMTA2N3ww&ixlib=rb-4.1.0&q=85",
+      "description": "CMYK test print with magnifier. Excellent for the login screen right-side hero image.",
+      "category": "login_background"
+    },
+    {
+      "url": "https://images.unsplash.com/photo-1503694978374-8a2fa686963a?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2OTV8MHwxfHNlYXJjaHwxfHxwcmludCUyMHNob3AlMjBwcm9kdWN0aW9ufGVufDB8fHx8MTc4MzIxMTA2N3ww&ixlib=rb-4.1.0&q=85",
+      "description": "Printing machine. Good for empty states or placeholder illustrations within the app.",
+      "category": "empty_state"
+    }
+  ],
+  "instructions_to_main_agent": [
+    "Language is Portuguese (Brazil). All text, labels, and dummy data must be in PT-BR.",
+    "The application is a hybrid full-stack ERP for a print shop ('gráfica') named IDGraph.",
+    "Mobile-First is MANDATORY: Ensure all dashboard views collapse into single columns on mobile. The sidebar should convert to a mobile-friendly menu (like a bottom tab bar or sliding sheet).",
+    "Implement the IDGraph logo using text and an icon (e.g., Lucide's `Layers` or `Printer` icon with cyan, magenta, and yellow accents).",
+    "Authentication is JWT based. Build the login page with the provided image URL as a hero background for half the screen.",
+    "Implement modules: Dashboard, Clientes, Orçamentos, Pedidos/OS, Produção, Estoque, Financeiro, Relatórios.",
+    "The Produção (Production) module should use a Kanban board approach.",
+    "The Relatórios (Reports) module must have a browser print functionality (generating PDF via window.print() and specific @media print CSS styling).",
+    "Strictly follow the color guidelines: White/Grey structural bases with high-contrast text and CMYK accent colors for statuses and charts.",
+    "Ensure all interactive elements have `data-testid` attributes.",
+    "Do not use generic layouts; apply generous spacing and structured grids."
+  ],
+  "universal_guidelines": [
+    "You tend to converge toward generic, 'on distribution' outputs. Avoid this: make creative, distinctive frontends that surprise and delight.",
+    "Dark colors look good when used independently without gradients. DO NOT use dark colors as gradients.",
+    "Don't make generic centered layouts, simplistic gradients, and uniform styling.",
+    "Create depth through layered design elements with z-index hierarchy.",
+    "You MUST NOT apply universal transition (e.g., `transition: all`). Always add transitions for specific interactive elements like button, input excluding transforms.",
+    "You MUST NOT center align the app container, i.e., do not add `.App { text-align: center; }` in the CSS file.",
+    "Always use modern button styles like pill-shaped, or sharp button with interaction animations & color relevant to the app style.",
+    "NEVER: use AI assistant Emoji characters like 🤖🧠💭💡🔮🎯 etc for icons.",
+    "Every interaction needs micro-animations - hover states, transitions, parallax effects, and entrance animations.",
+    "Use 2-3x more spacing than feels comfortable. Cramped designs look cheap.",
+    "Prioritize using pre-existing components from src/components/ui when applicable.",
+    "Use `sonner` for toasts.",
+    "All interactive elements MUST include a `data-testid` attribute."
+  ]
+}
