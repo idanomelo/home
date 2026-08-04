@@ -242,6 +242,49 @@ def set_auth_cookie(response: Response, token: str):
     )
 
 
+def create_admin_confirmation_token(admin_id: str) -> str:
+    payload = {
+        "sub": admin_id,
+        "exp": datetime.now(timezone.utc) + timedelta(minutes=15),
+        "type": "admin_confirm",
+    }
+    return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
+
+
+async def require_admin(current=Depends(get_current_user)) -> dict:
+    if current.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Acesso restrito ao administrador")
+    return current
+
+
+async def require_admin_confirmation(request: Request, current=Depends(get_current_user)) -> dict:
+    if current.get("role") == "admin":
+        return current
+    token = request.headers.get("X-Admin-Confirmation", "")
+    if not token:
+        raise HTTPException(status_code=403, detail="admin_confirmation_required")
+    try:
+        payload = jwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
+        if payload.get("type") != "admin_confirm":
+            raise HTTPException(status_code=403, detail="admin_confirmation_required")
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=403, detail="admin_confirmation_required")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=403, detail="admin_confirmation_required")
+    return current
+
+
+class VerifyAdminBody(BaseModel):
+    password: str
+
+
+class UserCreate(BaseModel):
+    email: EmailStr
+    password: str
+    name: str
+    role: str = "user"
+
+
 # --- Auth Routes ---
 @api_router.post("/auth/register")
 async def register(payload: UserRegister, response: Response):
@@ -288,6 +331,68 @@ async def me(current=Depends(get_current_user)):
     return {"id": current["id"], "email": current["email"], "name": current["name"], "role": current["role"]}
 
 
+@api_router.post("/auth/verify-admin")
+async def verify_admin(body: VerifyAdminBody, current=Depends(get_current_user)):
+    """Verifies the provided password against any admin account. Returns short-lived confirmation token."""
+    admins = db.users.find({"role": "admin"})
+    async for admin in admins:
+        if verify_password(body.password, admin["password_hash"]):
+            token = create_admin_confirmation_token(admin["id"])
+            return {"confirmation_token": token, "expires_in": 900}
+    raise HTTPException(status_code=401, detail="Senha de administrador inválida")
+
+
+# --- User Management (admin only) ---
+@api_router.get("/users")
+async def list_users(_=Depends(require_admin)):
+    docs = await db.users.find({}, {"_id": 0, "password_hash": 0}).sort("created_at", -1).to_list(500)
+    return docs
+
+
+@api_router.post("/users")
+async def create_user(payload: UserCreate, _=Depends(require_admin)):
+    email = payload.email.lower()
+    if payload.role not in ("admin", "user"):
+        raise HTTPException(400, "Papel inválido")
+    if await db.users.find_one({"email": email}):
+        raise HTTPException(400, "Email já cadastrado")
+    doc = {
+        "id": new_id(),
+        "email": email,
+        "name": payload.name,
+        "password_hash": hash_password(payload.password),
+        "role": payload.role,
+        "created_at": now_iso(),
+    }
+    await db.users.insert_one(doc)
+    return {"id": doc["id"], "email": email, "name": payload.name, "role": payload.role}
+
+
+@api_router.delete("/users/{user_id}")
+async def delete_user(user_id: str, current=Depends(require_admin)):
+    if user_id == current["id"]:
+        raise HTTPException(400, "Você não pode excluir sua própria conta")
+    result = await db.users.delete_one({"id": user_id})
+    if result.deleted_count == 0:
+        raise HTTPException(404, "Usuário não encontrado")
+    return {"ok": True}
+
+
+class UserPasswordUpdate(BaseModel):
+    password: str
+
+
+@api_router.put("/users/{user_id}/password")
+async def update_user_password(user_id: str, body: UserPasswordUpdate, _=Depends(require_admin)):
+    result = await db.users.update_one(
+        {"id": user_id},
+        {"$set": {"password_hash": hash_password(body.password)}}
+    )
+    if result.matched_count == 0:
+        raise HTTPException(404, "Usuário não encontrado")
+    return {"ok": True}
+
+
 # --- Helpers ---
 async def next_number(prefix: str, collection: str) -> str:
     count = await db[collection].count_documents({})
@@ -325,7 +430,7 @@ async def update_cliente(cliente_id: str, payload: ClienteCreate, _=Depends(get_
 
 
 @api_router.delete("/clientes/{cliente_id}")
-async def delete_cliente(cliente_id: str, _=Depends(get_current_user)):
+async def delete_cliente(cliente_id: str, _=Depends(require_admin_confirmation)):
     await db.clientes.delete_one({"id": cliente_id})
     return {"ok": True}
 
@@ -360,7 +465,7 @@ async def create_orcamento(payload: OrcamentoCreate, _=Depends(get_current_user)
 
 
 @api_router.put("/orcamentos/{orc_id}/status")
-async def update_orcamento_status(orc_id: str, body: dict, _=Depends(get_current_user)):
+async def update_orcamento_status(orc_id: str, body: dict, _=Depends(require_admin_confirmation)):
     status = body.get("status")
     if status not in ("pendente", "aprovado", "rejeitado"):
         raise HTTPException(400, "Status inválido")
@@ -375,7 +480,7 @@ async def delete_orcamento(orc_id: str, _=Depends(get_current_user)):
 
 
 @api_router.post("/orcamentos/{orc_id}/converter", response_model=Pedido)
-async def converter_orcamento(orc_id: str, _=Depends(get_current_user)):
+async def converter_orcamento(orc_id: str, _=Depends(require_admin_confirmation)):
     orc = await db.orcamentos.find_one({"id": orc_id}, {"_id": 0})
     if not orc:
         raise HTTPException(404, "Orçamento não encontrado")
@@ -444,7 +549,7 @@ async def create_pedido(payload: PedidoCreate, _=Depends(get_current_user)):
 
 
 @api_router.put("/pedidos/{pedido_id}/status")
-async def update_pedido_status(pedido_id: str, payload: PedidoStatusUpdate, _=Depends(get_current_user)):
+async def update_pedido_status(pedido_id: str, payload: PedidoStatusUpdate, _=Depends(require_admin_confirmation)):
     update = {}
     if payload.status_producao:
         if payload.status_producao not in ("aguardando", "imprimindo", "acabamento", "finalizado"):
@@ -461,7 +566,7 @@ async def update_pedido_status(pedido_id: str, payload: PedidoStatusUpdate, _=De
 
 
 @api_router.delete("/pedidos/{pedido_id}")
-async def delete_pedido(pedido_id: str, _=Depends(get_current_user)):
+async def delete_pedido(pedido_id: str, _=Depends(require_admin_confirmation)):
     await db.pedidos.delete_one({"id": pedido_id})
     await db.financeiro.delete_many({"pedido_id": pedido_id})
     return {"ok": True}
@@ -505,20 +610,20 @@ async def movimento_estoque(produto_id: str, mov: ProdutoMovimento, _=Depends(ge
 
 
 @api_router.delete("/estoque/{produto_id}")
-async def delete_produto(produto_id: str, _=Depends(get_current_user)):
+async def delete_produto(produto_id: str, _=Depends(require_admin_confirmation)):
     await db.estoque.delete_one({"id": produto_id})
     return {"ok": True}
 
 
 # --- Financeiro ---
 @api_router.get("/financeiro", response_model=List[Financeiro])
-async def list_financeiro(_=Depends(get_current_user)):
+async def list_financeiro(_=Depends(require_admin)):
     docs = await db.financeiro.find({}, {"_id": 0}).sort("vencimento", 1).to_list(2000)
     return docs
 
 
 @api_router.post("/financeiro", response_model=Financeiro)
-async def create_financeiro(payload: FinanceiroCreate, _=Depends(get_current_user)):
+async def create_financeiro(payload: FinanceiroCreate, _=Depends(require_admin)):
     if payload.tipo not in ("receber", "pagar"):
         raise HTTPException(400, "Tipo inválido")
     obj = Financeiro(**payload.model_dump())
@@ -527,7 +632,7 @@ async def create_financeiro(payload: FinanceiroCreate, _=Depends(get_current_use
 
 
 @api_router.put("/financeiro/{fin_id}/pagar")
-async def pagar_financeiro(fin_id: str, _=Depends(get_current_user)):
+async def pagar_financeiro(fin_id: str, _=Depends(require_admin)):
     existing = await db.financeiro.find_one({"id": fin_id}, {"_id": 0})
     if not existing:
         raise HTTPException(404, "Lançamento não encontrado")
@@ -544,7 +649,7 @@ async def pagar_financeiro(fin_id: str, _=Depends(get_current_user)):
 
 
 @api_router.delete("/financeiro/{fin_id}")
-async def delete_financeiro(fin_id: str, _=Depends(get_current_user)):
+async def delete_financeiro(fin_id: str, _=Depends(require_admin)):
     await db.financeiro.delete_one({"id": fin_id})
     return {"ok": True}
 

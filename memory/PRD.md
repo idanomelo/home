@@ -27,11 +27,14 @@ Sistema completo para gestão de empresa gráfica com relatórios imprimíveis e
 - [x] Estoque CRUD + movimento entrada/saída + alerta estoque baixo
 - [x] Financeiro (a receber/a pagar) + marcar pago
 - [x] Dashboard com KPIs, faturamento 6 meses, produção por status, estoque baixo
-- [x] Relatórios (Vendas, Produção, Financeiro, Estoque) com botão Imprimir PDF (window.print + @media print)
+- [x] Relatórios (Vendas, Produção, Financeiro, Estoque) com botão Imprimir PDF
 - [x] Logo IDGraph CMYK
-- [x] Stripe checkout para pedidos (Flow A sandbox, BRL, session_id cs_test_) — página success/cancel + polling status
-- [x] Webhook Stripe idempotente em /api/stripe/webhook
-- [x] Marca pedido/financeiro como pago automaticamente na confirmação Stripe
+- [x] Stripe checkout para pedidos (Flow A sandbox, BRL) + webhook idempotente
+- [x] Autorização por papel (RBAC):
+  - Financeiro, Relatórios e Usuários exclusivos para admin
+  - Operações críticas (excluir, alterar status, converter orçamento, movimentar estoque) exigem confirmação por senha do admin (JWT 15 min)
+  - Página /usuarios (admin) para criar, excluir e trocar senha de operadores
+  - Modal de confirmação global + interceptor Axios com retry automático
 
 ## Backlog / Próximos
 - P1: Emissão de recibos PDF por pedido

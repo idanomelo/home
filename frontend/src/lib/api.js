@@ -3,6 +3,8 @@ import axios from "axios";
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 export const API = `${BACKEND_URL}/api`;
 
+const CONF_KEY = "idgraph_admin_confirmation";
+
 const api = axios.create({
   baseURL: API,
   withCredentials: true,
@@ -11,8 +13,36 @@ const api = axios.create({
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem("idgraph_token");
   if (token) config.headers.Authorization = `Bearer ${token}`;
+  const adminConf = localStorage.getItem(CONF_KEY);
+  if (adminConf) config.headers["X-Admin-Confirmation"] = adminConf;
   return config;
 });
+
+// Handler set by AdminConfirmProvider to open a modal and return a fresh token
+let adminConfirmationHandler = null;
+export function setAdminConfirmationHandler(fn) { adminConfirmationHandler = fn; }
+
+api.interceptors.response.use(
+  (r) => r,
+  async (error) => {
+    const original = error.config;
+    const status = error.response?.status;
+    const detail = error.response?.data?.detail;
+    if (status === 403 && detail === "admin_confirmation_required" && !original._retriedAdmin) {
+      if (adminConfirmationHandler) {
+        try {
+          const token = await adminConfirmationHandler();
+          original._retriedAdmin = true;
+          original.headers["X-Admin-Confirmation"] = token;
+          return api.request(original);
+        } catch {
+          return Promise.reject(error);
+        }
+      }
+    }
+    return Promise.reject(error);
+  }
+);
 
 export default api;
 
