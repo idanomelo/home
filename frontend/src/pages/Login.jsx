@@ -87,6 +87,10 @@ export default function Login() {
           <p className="text-xs text-zinc-400 mt-8">
             © 2026 IDGraph — Sistema de Gestão para Gráficas
           </p>
+          <div className="mt-4 text-[11px] text-zinc-500 border border-zinc-200 rounded-md p-3 bg-zinc-50 font-mono">
+            <div className="uppercase tracking-widest text-[9px] font-bold text-zinc-500 mb-1">Admin padrão</div>
+            <div>admin@idgraph.com · admin123</div>
+          </div>
         </div>
       </div>
 

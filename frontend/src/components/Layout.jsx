@@ -1,11 +1,12 @@
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useState } from "react";
-import { LayoutDashboard, Users, FileText, ShoppingCart, Layers, Package, DollarSign, BarChart3, LogOut, Menu, X, ShieldCheck, UserCog, ScrollText, Timer } from "lucide-react";
+import { LayoutDashboard, Users, FileText, ShoppingCart, Layers, Package, DollarSign, BarChart3, LogOut, Menu, X, ShieldCheck, UserCog, ScrollText, Timer, KeyRound } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { useAuth } from "@/context/AuthContext";
 import { useAdminConfirm } from "@/context/AdminConfirmContext";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import MyAccountDialog from "@/components/MyAccountDialog";
 
 const baseMenu = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, testid: "nav-dashboard" },
@@ -61,6 +62,7 @@ export default function Layout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
 
   const isAdmin = user?.role === "admin";
   const menu = isAdmin ? [...baseMenu, ...adminMenu] : baseMenu;
@@ -101,11 +103,16 @@ export default function Layout() {
             <div className="text-xs text-zinc-500 truncate">{user?.email}</div>
             {isAdmin && <Badge className="bg-[#E00073] text-white text-[10px] h-4">ADMIN</Badge>}
           </div>
+          <Button data-testid="my-account-btn" variant="outline" className="w-full justify-start mb-2" onClick={() => setAccountOpen(true)}>
+            <KeyRound size={14} className="mr-2" /> Minha conta
+          </Button>
           <Button data-testid="logout-btn" variant="outline" className="w-full justify-start" onClick={handleLogout}>
             <LogOut size={16} className="mr-2" /> Sair
           </Button>
         </div>
       </aside>
+
+      <MyAccountDialog open={accountOpen} onOpenChange={setAccountOpen} user={user} />
 
       <div className="lg:hidden fixed top-0 inset-x-0 z-40 bg-white border-b border-zinc-200 app-header">
         <div className="flex items-center justify-between px-4 py-3">
@@ -135,6 +142,9 @@ export default function Layout() {
                 {m.adminOnly && <ShieldCheck size={12} className="opacity-60" />}
               </NavLink>
             ))}
+            <button data-testid="my-account-btn-mobile" onClick={() => { setOpen(false); setAccountOpen(true); }} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium text-zinc-700 hover:bg-zinc-100">
+              <KeyRound size={18} /> Minha conta
+            </button>
             <button data-testid="logout-btn-mobile" onClick={handleLogout} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium text-zinc-700 hover:bg-zinc-100">
               <LogOut size={18} /> Sair
             </button>

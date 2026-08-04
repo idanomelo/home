@@ -389,6 +389,26 @@ async def me(current=Depends(get_current_user)):
     return {"id": current["id"], "email": current["email"], "name": current["name"], "role": current["role"]}
 
 
+class ChangeMyPasswordBody(BaseModel):
+    current_password: str
+    new_password: str
+
+
+@api_router.put("/auth/password")
+async def change_my_password(body: ChangeMyPasswordBody, current=Depends(get_current_user)):
+    if len(body.new_password) < 4:
+        raise HTTPException(400, "Nova senha muito curta (mínimo 4 caracteres)")
+    user = await db.users.find_one({"id": current["id"]})
+    if not user or not verify_password(body.current_password, user["password_hash"]):
+        raise HTTPException(401, "Senha atual incorreta")
+    await db.users.update_one(
+        {"id": current["id"]},
+        {"$set": {"password_hash": hash_password(body.new_password)}}
+    )
+    await log_audit(current, "change_own_password", {})
+    return {"ok": True}
+
+
 @api_router.post("/auth/verify-admin")
 async def verify_admin(body: VerifyAdminBody, current=Depends(get_current_user)):
     """Verifies the provided password against any admin account. Returns short-lived confirmation token."""
@@ -847,6 +867,20 @@ async def startup():
             {"email": admin_email},
             {"$set": {"password_hash": hash_password(admin_password)}}
         )
+
+    # Also seed a generic default admin for convenience
+    default_email = "admin@idgraph.com"
+    if default_email != admin_email:
+        default_existing = await db.users.find_one({"email": default_email})
+        if not default_existing:
+            await db.users.insert_one({
+                "id": new_id(),
+                "email": default_email,
+                "name": "Admin Padrão",
+                "password_hash": hash_password("admin123"),
+                "role": "admin",
+                "created_at": now_iso(),
+            })
 
 
 @app.on_event("shutdown")
