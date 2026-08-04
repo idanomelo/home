@@ -1,0 +1,31 @@
+{
+  "summary": "Backend smoke test completed against the public URL. Auth JWT, Clientes CRUD, Orçamentos + conversão para Pedido (com criação automática de financeiro a receber), Pedidos com atualização de status, Estoque com movimento entrada/saída e validação de estoque insuficiente, Financeiro pagar, Dashboard stats e Stripe checkout (Flow A, BRL, sandbox) todos funcionando corretamente.",
+  "tested_scope": ["backend", "auth", "integration"],
+  "passed": [
+    "POST /api/auth/login retorna token JWT e dados do usuário (idanomeloti@gmail.com/admin123)",
+    "GET /api/auth/me com Bearer token retorna dados do admin",
+    "GET /api/clientes sem token retorna 401 (auth obrigatório)",
+    "POST/GET/PUT/DELETE /api/clientes funcionam",
+    "POST /api/orcamentos com cliente_id válido cria orçamento (numero ORC-00001, total 150.0)",
+    "POST /api/orcamentos/{id}/converter cria Pedido (numero OS-xxxxx) e insere financeiro a receber vinculado ao pedido_id",
+    "POST /api/pedidos cria OS com numero incremental",
+    "PUT /api/pedidos/{id}/status aceita status_producao válido (imprimindo) e rejeita valores inválidos com 400 ('Status produção inválido')",
+    "DELETE /api/pedidos/{id} retorna {ok:true}",
+    "POST /api/estoque cria produto (campo correto: 'nome', 'quantidade_minima', 'custo', 'preco_venda')",
+    "POST /api/estoque/{id}/movimento saída válida decrementa quantidade; saída excessiva retorna 'Estoque insuficiente'",
+    "PUT /api/financeiro/{id}/pagar marca como pago (aparece em total_recebido do dashboard)",
+    "GET /api/dashboard/stats retorna todos os campos esperados (total_clientes, total_pedidos, pedidos_producao, orcamentos_pendentes, total_receber, total_pagar, total_recebido, receitas_mes, producao_por_status, estoque_baixo)",
+    "POST /api/payments/checkout com pedido_id válido e origin_url retorna checkout_url (checkout.stripe.com) e session_id iniciando com 'cs_test_'",
+    "GET /api/payments/status/{session_id} retorna registro rastreado {status:initiated, payment_status:pending}",
+    "Checkout impede pagamento duplicado retornando 'Pedido já foi pago' quando financeiro do pedido já está pago"
+  ],
+  "failed": [],
+  "observations": [
+    "POST /api/payments/checkout e GET /api/payments/status/{session_id} NÃO exigem Authorization (rota pública) - review request não especificou requisito de auth aqui, mas vale confirmar se é intencional dado que o frontend usa Bearer token.",
+    "Dashboard mostra pedidos_producao=2 incluindo status 'aguardando' - comportamento correto conforme código (aguardando/imprimindo/acabamento contam como em produção)."
+  ],
+  "action_items": [],
+  "success_rate": {"backend": "100%", "frontend": "not tested (backend-only request)"},
+  "retest_needed": false,
+  "full_testing_deferred": true
+}

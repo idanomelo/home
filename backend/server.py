@@ -1,72 +1,650 @@
-from fastapi import FastAPI, APIRouter
 from dotenv import load_dotenv
-from starlette.middleware.cors import CORSMiddleware
-from motor.motor_asyncio import AsyncIOMotorClient
-import os
-import logging
 from pathlib import Path
-from pydantic import BaseModel, Field, ConfigDict
-from typing import List
-import uuid
-from datetime import datetime, timezone
-
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-# MongoDB connection
+import os
+import uuid
+import logging
+import bcrypt
+import jwt
+from datetime import datetime, timezone, timedelta
+from typing import List, Optional, Any
+
+from fastapi import FastAPI, APIRouter, Depends, HTTPException, Request, Response
+from starlette.middleware.cors import CORSMiddleware
+from motor.motor_asyncio import AsyncIOMotorClient
+from pydantic import BaseModel, Field, EmailStr, ConfigDict
+
+# --- DB ---
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
-# Create the main app without a prefix
-app = FastAPI()
-
-# Create a router with the /api prefix
+app = FastAPI(title="IDGraph API")
 api_router = APIRouter(prefix="/api")
 
+JWT_ALGORITHM = "HS256"
 
-# Define Models
-class StatusCheck(BaseModel):
-    model_config = ConfigDict(extra="ignore")  # Ignore MongoDB's _id field
-    
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
+def get_jwt_secret() -> str:
+    return os.environ["JWT_SECRET"]
 
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
-async def root():
-    return {"message": "Hello World"}
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.model_dump()
-    status_obj = StatusCheck(**status_dict)
-    
-    # Convert to dict and serialize datetime to ISO string for MongoDB
-    doc = status_obj.model_dump()
-    doc['timestamp'] = doc['timestamp'].isoformat()
-    
-    _ = await db.status_checks.insert_one(doc)
-    return status_obj
+def hash_password(password: str) -> str:
+    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    # Exclude MongoDB's _id field from the query results
-    status_checks = await db.status_checks.find({}, {"_id": 0}).to_list(1000)
-    
-    # Convert ISO string timestamps back to datetime objects
-    for check in status_checks:
-        if isinstance(check['timestamp'], str):
-            check['timestamp'] = datetime.fromisoformat(check['timestamp'])
-    
-    return status_checks
 
-# Include the router in the main app
+def verify_password(plain: str, hashed: str) -> bool:
+    return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
+
+
+def create_access_token(user_id: str, email: str) -> str:
+    payload = {
+        "sub": user_id,
+        "email": email,
+        "exp": datetime.now(timezone.utc) + timedelta(days=7),
+        "type": "access",
+    }
+    return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def new_id() -> str:
+    return str(uuid.uuid4())
+
+
+# --- Models ---
+class UserRegister(BaseModel):
+    email: EmailStr
+    password: str
+    name: str
+
+
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class UserOut(BaseModel):
+    id: str
+    email: str
+    name: str
+    role: str
+
+
+class Cliente(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=new_id)
+    nome: str
+    email: Optional[str] = ""
+    telefone: Optional[str] = ""
+    documento: Optional[str] = ""  # CPF/CNPJ
+    endereco: Optional[str] = ""
+    cidade: Optional[str] = ""
+    observacoes: Optional[str] = ""
+    created_at: str = Field(default_factory=now_iso)
+
+
+class ClienteCreate(BaseModel):
+    nome: str
+    email: Optional[str] = ""
+    telefone: Optional[str] = ""
+    documento: Optional[str] = ""
+    endereco: Optional[str] = ""
+    cidade: Optional[str] = ""
+    observacoes: Optional[str] = ""
+
+
+class Item(BaseModel):
+    descricao: str
+    quantidade: float
+    valor_unitario: float
+
+
+class Orcamento(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=new_id)
+    numero: str
+    cliente_id: str
+    cliente_nome: str
+    itens: List[Item] = []
+    subtotal: float = 0
+    desconto: float = 0
+    total: float = 0
+    status: str = "pendente"  # pendente, aprovado, rejeitado
+    validade: Optional[str] = ""
+    observacoes: Optional[str] = ""
+    created_at: str = Field(default_factory=now_iso)
+
+
+class OrcamentoCreate(BaseModel):
+    cliente_id: str
+    itens: List[Item] = []
+    desconto: float = 0
+    validade: Optional[str] = ""
+    observacoes: Optional[str] = ""
+
+
+class Pedido(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=new_id)
+    numero: str
+    cliente_id: str
+    cliente_nome: str
+    itens: List[Item] = []
+    subtotal: float = 0
+    desconto: float = 0
+    total: float = 0
+    status_producao: str = "aguardando"  # aguardando, imprimindo, acabamento, finalizado
+    status_pagamento: str = "pendente"  # pendente, parcial, pago
+    prazo_entrega: Optional[str] = ""
+    observacoes: Optional[str] = ""
+    created_at: str = Field(default_factory=now_iso)
+
+
+class PedidoCreate(BaseModel):
+    cliente_id: str
+    itens: List[Item] = []
+    desconto: float = 0
+    prazo_entrega: Optional[str] = ""
+    observacoes: Optional[str] = ""
+
+
+class PedidoStatusUpdate(BaseModel):
+    status_producao: Optional[str] = None
+    status_pagamento: Optional[str] = None
+
+
+class Produto(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=new_id)
+    nome: str
+    categoria: str = "papel"
+    unidade: str = "un"
+    quantidade: float = 0
+    quantidade_minima: float = 0
+    custo: float = 0
+    preco_venda: float = 0
+    created_at: str = Field(default_factory=now_iso)
+
+
+class ProdutoCreate(BaseModel):
+    nome: str
+    categoria: str = "papel"
+    unidade: str = "un"
+    quantidade: float = 0
+    quantidade_minima: float = 0
+    custo: float = 0
+    preco_venda: float = 0
+
+
+class ProdutoMovimento(BaseModel):
+    tipo: str  # entrada | saida
+    quantidade: float
+    motivo: Optional[str] = ""
+
+
+class Financeiro(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=new_id)
+    descricao: str
+    tipo: str  # receber | pagar
+    valor: float
+    vencimento: str
+    pago: bool = False
+    data_pagamento: Optional[str] = None
+    categoria: Optional[str] = "geral"
+    pedido_id: Optional[str] = None
+    created_at: str = Field(default_factory=now_iso)
+
+
+class FinanceiroCreate(BaseModel):
+    descricao: str
+    tipo: str
+    valor: float
+    vencimento: str
+    categoria: Optional[str] = "geral"
+    pedido_id: Optional[str] = None
+
+
+# --- Auth Dependency ---
+async def get_current_user(request: Request) -> dict:
+    token = request.cookies.get("access_token")
+    if not token:
+        auth = request.headers.get("Authorization", "")
+        if auth.startswith("Bearer "):
+            token = auth[7:]
+    if not token:
+        raise HTTPException(status_code=401, detail="Não autenticado")
+    try:
+        payload = jwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
+        if payload.get("type") != "access":
+            raise HTTPException(status_code=401, detail="Token inválido")
+        user = await db.users.find_one({"id": payload["sub"]}, {"password_hash": 0, "_id": 0})
+        if not user:
+            raise HTTPException(status_code=401, detail="Usuário não encontrado")
+        return user
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Token expirado")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="Token inválido")
+
+
+def set_auth_cookie(response: Response, token: str):
+    response.set_cookie(
+        key="access_token", value=token, httponly=True, secure=True,
+        samesite="none", max_age=60 * 60 * 24 * 7, path="/",
+    )
+
+
+# --- Auth Routes ---
+@api_router.post("/auth/register")
+async def register(payload: UserRegister, response: Response):
+    email = payload.email.lower()
+    if await db.users.find_one({"email": email}):
+        raise HTTPException(status_code=400, detail="Email já cadastrado")
+    user_id = new_id()
+    doc = {
+        "id": user_id,
+        "email": email,
+        "name": payload.name,
+        "password_hash": hash_password(payload.password),
+        "role": "user",
+        "created_at": now_iso(),
+    }
+    await db.users.insert_one(doc)
+    token = create_access_token(user_id, email)
+    set_auth_cookie(response, token)
+    return {"id": user_id, "email": email, "name": payload.name, "role": "user", "token": token}
+
+
+@api_router.post("/auth/login")
+async def login(payload: UserLogin, response: Response):
+    email = payload.email.lower()
+    user = await db.users.find_one({"email": email})
+    if not user or not verify_password(payload.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Credenciais inválidas")
+    token = create_access_token(user["id"], email)
+    set_auth_cookie(response, token)
+    return {
+        "id": user["id"], "email": user["email"], "name": user["name"],
+        "role": user["role"], "token": token,
+    }
+
+
+@api_router.post("/auth/logout")
+async def logout(response: Response):
+    response.delete_cookie("access_token", path="/")
+    return {"ok": True}
+
+
+@api_router.get("/auth/me")
+async def me(current=Depends(get_current_user)):
+    return {"id": current["id"], "email": current["email"], "name": current["name"], "role": current["role"]}
+
+
+# --- Helpers ---
+async def next_number(prefix: str, collection: str) -> str:
+    count = await db[collection].count_documents({})
+    return f"{prefix}-{(count + 1):05d}"
+
+
+def compute_totals(itens: List[Item], desconto: float) -> tuple:
+    subtotal = sum(i.quantidade * i.valor_unitario for i in itens)
+    total = max(0, subtotal - (desconto or 0))
+    return subtotal, total
+
+
+# --- Clientes ---
+@api_router.get("/clientes", response_model=List[Cliente])
+async def list_clientes(_=Depends(get_current_user)):
+    docs = await db.clientes.find({}, {"_id": 0}).sort("created_at", -1).to_list(2000)
+    return docs
+
+
+@api_router.post("/clientes", response_model=Cliente)
+async def create_cliente(payload: ClienteCreate, _=Depends(get_current_user)):
+    obj = Cliente(**payload.model_dump())
+    await db.clientes.insert_one(obj.model_dump())
+    return obj
+
+
+@api_router.put("/clientes/{cliente_id}", response_model=Cliente)
+async def update_cliente(cliente_id: str, payload: ClienteCreate, _=Depends(get_current_user)):
+    existing = await db.clientes.find_one({"id": cliente_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(404, "Cliente não encontrado")
+    updated = {**existing, **payload.model_dump()}
+    await db.clientes.update_one({"id": cliente_id}, {"$set": payload.model_dump()})
+    return updated
+
+
+@api_router.delete("/clientes/{cliente_id}")
+async def delete_cliente(cliente_id: str, _=Depends(get_current_user)):
+    await db.clientes.delete_one({"id": cliente_id})
+    return {"ok": True}
+
+
+# --- Orçamentos ---
+@api_router.get("/orcamentos", response_model=List[Orcamento])
+async def list_orcamentos(_=Depends(get_current_user)):
+    docs = await db.orcamentos.find({}, {"_id": 0}).sort("created_at", -1).to_list(2000)
+    return docs
+
+
+@api_router.post("/orcamentos", response_model=Orcamento)
+async def create_orcamento(payload: OrcamentoCreate, _=Depends(get_current_user)):
+    cliente = await db.clientes.find_one({"id": payload.cliente_id}, {"_id": 0})
+    if not cliente:
+        raise HTTPException(404, "Cliente não encontrado")
+    subtotal, total = compute_totals(payload.itens, payload.desconto)
+    numero = await next_number("ORC", "orcamentos")
+    obj = Orcamento(
+        numero=numero,
+        cliente_id=payload.cliente_id,
+        cliente_nome=cliente["nome"],
+        itens=payload.itens,
+        subtotal=subtotal,
+        desconto=payload.desconto,
+        total=total,
+        validade=payload.validade,
+        observacoes=payload.observacoes,
+    )
+    await db.orcamentos.insert_one(obj.model_dump())
+    return obj
+
+
+@api_router.put("/orcamentos/{orc_id}/status")
+async def update_orcamento_status(orc_id: str, body: dict, _=Depends(get_current_user)):
+    status = body.get("status")
+    if status not in ("pendente", "aprovado", "rejeitado"):
+        raise HTTPException(400, "Status inválido")
+    await db.orcamentos.update_one({"id": orc_id}, {"$set": {"status": status}})
+    return {"ok": True}
+
+
+@api_router.delete("/orcamentos/{orc_id}")
+async def delete_orcamento(orc_id: str, _=Depends(get_current_user)):
+    await db.orcamentos.delete_one({"id": orc_id})
+    return {"ok": True}
+
+
+@api_router.post("/orcamentos/{orc_id}/converter", response_model=Pedido)
+async def converter_orcamento(orc_id: str, _=Depends(get_current_user)):
+    orc = await db.orcamentos.find_one({"id": orc_id}, {"_id": 0})
+    if not orc:
+        raise HTTPException(404, "Orçamento não encontrado")
+    numero = await next_number("OS", "pedidos")
+    pedido = Pedido(
+        numero=numero,
+        cliente_id=orc["cliente_id"],
+        cliente_nome=orc["cliente_nome"],
+        itens=[Item(**i) for i in orc["itens"]],
+        subtotal=orc["subtotal"],
+        desconto=orc["desconto"],
+        total=orc["total"],
+        observacoes=orc.get("observacoes", ""),
+    )
+    await db.pedidos.insert_one(pedido.model_dump())
+    await db.orcamentos.update_one({"id": orc_id}, {"$set": {"status": "aprovado"}})
+    # cria conta a receber
+    fin = Financeiro(
+        descricao=f"Pedido {numero} - {orc['cliente_nome']}",
+        tipo="receber",
+        valor=orc["total"],
+        vencimento=now_iso()[:10],
+        categoria="pedido",
+        pedido_id=pedido.id,
+    )
+    await db.financeiro.insert_one(fin.model_dump())
+    return pedido
+
+
+# --- Pedidos ---
+@api_router.get("/pedidos", response_model=List[Pedido])
+async def list_pedidos(_=Depends(get_current_user)):
+    docs = await db.pedidos.find({}, {"_id": 0}).sort("created_at", -1).to_list(2000)
+    return docs
+
+
+@api_router.post("/pedidos", response_model=Pedido)
+async def create_pedido(payload: PedidoCreate, _=Depends(get_current_user)):
+    cliente = await db.clientes.find_one({"id": payload.cliente_id}, {"_id": 0})
+    if not cliente:
+        raise HTTPException(404, "Cliente não encontrado")
+    subtotal, total = compute_totals(payload.itens, payload.desconto)
+    numero = await next_number("OS", "pedidos")
+    obj = Pedido(
+        numero=numero,
+        cliente_id=payload.cliente_id,
+        cliente_nome=cliente["nome"],
+        itens=payload.itens,
+        subtotal=subtotal,
+        desconto=payload.desconto,
+        total=total,
+        prazo_entrega=payload.prazo_entrega,
+        observacoes=payload.observacoes,
+    )
+    await db.pedidos.insert_one(obj.model_dump())
+    fin = Financeiro(
+        descricao=f"Pedido {numero} - {cliente['nome']}",
+        tipo="receber",
+        valor=total,
+        vencimento=payload.prazo_entrega or now_iso()[:10],
+        categoria="pedido",
+        pedido_id=obj.id,
+    )
+    await db.financeiro.insert_one(fin.model_dump())
+    return obj
+
+
+@api_router.put("/pedidos/{pedido_id}/status")
+async def update_pedido_status(pedido_id: str, payload: PedidoStatusUpdate, _=Depends(get_current_user)):
+    update = {}
+    if payload.status_producao:
+        if payload.status_producao not in ("aguardando", "imprimindo", "acabamento", "finalizado"):
+            raise HTTPException(400, "Status produção inválido")
+        update["status_producao"] = payload.status_producao
+    if payload.status_pagamento:
+        if payload.status_pagamento not in ("pendente", "parcial", "pago"):
+            raise HTTPException(400, "Status pagamento inválido")
+        update["status_pagamento"] = payload.status_pagamento
+    if not update:
+        raise HTTPException(400, "Nenhuma alteração")
+    await db.pedidos.update_one({"id": pedido_id}, {"$set": update})
+    return {"ok": True}
+
+
+@api_router.delete("/pedidos/{pedido_id}")
+async def delete_pedido(pedido_id: str, _=Depends(get_current_user)):
+    await db.pedidos.delete_one({"id": pedido_id})
+    await db.financeiro.delete_many({"pedido_id": pedido_id})
+    return {"ok": True}
+
+
+# --- Estoque ---
+@api_router.get("/estoque", response_model=List[Produto])
+async def list_estoque(_=Depends(get_current_user)):
+    docs = await db.estoque.find({}, {"_id": 0}).sort("nome", 1).to_list(2000)
+    return docs
+
+
+@api_router.post("/estoque", response_model=Produto)
+async def create_produto(payload: ProdutoCreate, _=Depends(get_current_user)):
+    obj = Produto(**payload.model_dump())
+    await db.estoque.insert_one(obj.model_dump())
+    return obj
+
+
+@api_router.put("/estoque/{produto_id}", response_model=Produto)
+async def update_produto(produto_id: str, payload: ProdutoCreate, _=Depends(get_current_user)):
+    existing = await db.estoque.find_one({"id": produto_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(404, "Produto não encontrado")
+    await db.estoque.update_one({"id": produto_id}, {"$set": payload.model_dump()})
+    return {**existing, **payload.model_dump()}
+
+
+@api_router.post("/estoque/{produto_id}/movimento", response_model=Produto)
+async def movimento_estoque(produto_id: str, mov: ProdutoMovimento, _=Depends(get_current_user)):
+    existing = await db.estoque.find_one({"id": produto_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(404, "Produto não encontrado")
+    delta = mov.quantidade if mov.tipo == "entrada" else -mov.quantidade
+    new_qty = existing["quantidade"] + delta
+    if new_qty < 0:
+        raise HTTPException(400, "Estoque insuficiente")
+    await db.estoque.update_one({"id": produto_id}, {"$set": {"quantidade": new_qty}})
+    existing["quantidade"] = new_qty
+    return existing
+
+
+@api_router.delete("/estoque/{produto_id}")
+async def delete_produto(produto_id: str, _=Depends(get_current_user)):
+    await db.estoque.delete_one({"id": produto_id})
+    return {"ok": True}
+
+
+# --- Financeiro ---
+@api_router.get("/financeiro", response_model=List[Financeiro])
+async def list_financeiro(_=Depends(get_current_user)):
+    docs = await db.financeiro.find({}, {"_id": 0}).sort("vencimento", 1).to_list(2000)
+    return docs
+
+
+@api_router.post("/financeiro", response_model=Financeiro)
+async def create_financeiro(payload: FinanceiroCreate, _=Depends(get_current_user)):
+    if payload.tipo not in ("receber", "pagar"):
+        raise HTTPException(400, "Tipo inválido")
+    obj = Financeiro(**payload.model_dump())
+    await db.financeiro.insert_one(obj.model_dump())
+    return obj
+
+
+@api_router.put("/financeiro/{fin_id}/pagar")
+async def pagar_financeiro(fin_id: str, _=Depends(get_current_user)):
+    existing = await db.financeiro.find_one({"id": fin_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(404, "Lançamento não encontrado")
+    await db.financeiro.update_one(
+        {"id": fin_id},
+        {"$set": {"pago": True, "data_pagamento": now_iso()[:10]}}
+    )
+    if existing.get("pedido_id"):
+        await db.pedidos.update_one(
+            {"id": existing["pedido_id"]},
+            {"$set": {"status_pagamento": "pago"}}
+        )
+    return {"ok": True}
+
+
+@api_router.delete("/financeiro/{fin_id}")
+async def delete_financeiro(fin_id: str, _=Depends(get_current_user)):
+    await db.financeiro.delete_one({"id": fin_id})
+    return {"ok": True}
+
+
+# --- Dashboard ---
+@api_router.get("/dashboard/stats")
+async def dashboard_stats(_=Depends(get_current_user)):
+    total_clientes = await db.clientes.count_documents({})
+    total_pedidos = await db.pedidos.count_documents({})
+    pedidos_producao = await db.pedidos.count_documents({"status_producao": {"$in": ["aguardando", "imprimindo", "acabamento"]}})
+    orcamentos_pendentes = await db.orcamentos.count_documents({"status": "pendente"})
+
+    # financeiro
+    a_receber_docs = await db.financeiro.find({"tipo": "receber", "pago": False}).to_list(5000)
+    a_pagar_docs = await db.financeiro.find({"tipo": "pagar", "pago": False}).to_list(5000)
+    recebido_docs = await db.financeiro.find({"tipo": "receber", "pago": True}).to_list(5000)
+
+    total_receber = sum(d["valor"] for d in a_receber_docs)
+    total_pagar = sum(d["valor"] for d in a_pagar_docs)
+    total_recebido = sum(d["valor"] for d in recebido_docs)
+
+    # série mensal últimos 6 meses (receitas pagas)
+    now = datetime.now(timezone.utc)
+    receitas_mes = []
+    for i in range(5, -1, -1):
+        month_dt = now.replace(day=1) - timedelta(days=i * 30)
+        ym = month_dt.strftime("%Y-%m")
+        total = 0.0
+        for d in recebido_docs:
+            dp = d.get("data_pagamento") or ""
+            if dp.startswith(ym):
+                total += d["valor"]
+        receitas_mes.append({"mes": month_dt.strftime("%b/%y"), "valor": round(total, 2)})
+
+    # produção por status
+    prod_counts = {"aguardando": 0, "imprimindo": 0, "acabamento": 0, "finalizado": 0}
+    async for p in db.pedidos.find({}, {"status_producao": 1, "_id": 0}):
+        s = p.get("status_producao", "aguardando")
+        if s in prod_counts:
+            prod_counts[s] += 1
+
+    # estoque baixo
+    estoque_baixo = []
+    async for p in db.estoque.find({}, {"_id": 0}):
+        if p["quantidade"] <= p["quantidade_minima"]:
+            estoque_baixo.append(p)
+
+    return {
+        "total_clientes": total_clientes,
+        "total_pedidos": total_pedidos,
+        "pedidos_producao": pedidos_producao,
+        "orcamentos_pendentes": orcamentos_pendentes,
+        "total_receber": round(total_receber, 2),
+        "total_pagar": round(total_pagar, 2),
+        "total_recebido": round(total_recebido, 2),
+        "receitas_mes": receitas_mes,
+        "producao_por_status": [
+            {"status": k, "total": v} for k, v in prod_counts.items()
+        ],
+        "estoque_baixo": estoque_baixo,
+    }
+
+
+# --- Startup ---
+@app.on_event("startup")
+async def startup():
+    await db.users.create_index("email", unique=True)
+    await db.clientes.create_index("id", unique=True)
+    await db.orcamentos.create_index("id", unique=True)
+    await db.pedidos.create_index("id", unique=True)
+    await db.estoque.create_index("id", unique=True)
+    await db.financeiro.create_index("id", unique=True)
+
+    admin_email = os.environ.get("ADMIN_EMAIL", "admin@idgraph.com").lower()
+    admin_password = os.environ.get("ADMIN_PASSWORD", "admin123")
+    existing = await db.users.find_one({"email": admin_email})
+    if not existing:
+        await db.users.insert_one({
+            "id": new_id(),
+            "email": admin_email,
+            "name": "Administrador",
+            "password_hash": hash_password(admin_password),
+            "role": "admin",
+            "created_at": now_iso(),
+        })
+    elif not verify_password(admin_password, existing["password_hash"]):
+        await db.users.update_one(
+            {"email": admin_email},
+            {"$set": {"password_hash": hash_password(admin_password)}}
+        )
+
+
+@app.on_event("shutdown")
+async def shutdown():
+    client.close()
+
+
+from payments import payments_router, register_payments
+register_payments(db)
+app.include_router(payments_router)
 app.include_router(api_router)
 
 app.add_middleware(
@@ -77,13 +655,5 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
+logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
-
-@app.on_event("shutdown")
-async def shutdown_db_client():
-    client.close()
