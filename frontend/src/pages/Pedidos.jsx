@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Card } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Plus, Trash2, X, CreditCard } from "lucide-react";
+import { Plus, Trash2, X, CreditCard, Printer } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 
@@ -157,6 +157,14 @@ export default function Pedidos() {
                   </TableCell>
                   <TableCell className="text-xs text-zinc-600">{p.prazo_entrega}</TableCell>
                   <TableCell className="text-right space-x-1">
+                    <button
+                      data-testid={`print-os-${p.id}`}
+                      onClick={() => window.open(`/os/${p.id}/imprimir`, "_blank")}
+                      className="p-1.5 hover:bg-zinc-100 rounded inline-block align-middle"
+                      title="Imprimir OS"
+                    >
+                      <Printer size={14} />
+                    </button>
                     {p.status_pagamento !== "pago" && (
                       <Button
                         size="sm"

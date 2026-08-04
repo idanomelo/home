@@ -18,6 +18,7 @@ import Financeiro from "@/pages/Financeiro";
 import Relatorios from "@/pages/Relatorios";
 import Usuarios from "@/pages/Usuarios";
 import Auditoria from "@/pages/Auditoria";
+import PrintOS from "@/pages/PrintOS";
 import PaymentSuccess, { PaymentCancel } from "@/pages/Payment";
 import ForgotPassword from "@/pages/ForgotPassword";
 import ResetPassword from "@/pages/ResetPassword";
@@ -39,6 +40,7 @@ function App() {
               <Route path="/login" element={<Login />} />
               <Route path="/forgot-password" element={<ForgotPassword />} />
               <Route path="/reset-password" element={<ResetPassword />} />
+              <Route path="/os/:pedidoId/imprimir" element={<ProtectedRoute><PrintOS /></ProtectedRoute>} />
               <Route path="/payment/success" element={<PaymentSuccess />} />
               <Route path="/payment/cancel" element={<PaymentCancel />} />
               <Route element={<ProtectedRoute><Layout /></ProtectedRoute>}>

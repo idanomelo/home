@@ -4,7 +4,7 @@ import api, { formatApiErrorDetail } from "@/lib/api";
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(null); // null = checking, false = guest, obj = logged
+  const [user, setUser] = useState(null);
   const [checking, setChecking] = useState(true);
 
   useEffect(() => {
@@ -20,9 +20,9 @@ export function AuthProvider({ children }) {
     })();
   }, []);
 
-  const login = async (email, password) => {
+  const login = async (identifier, password) => {
     try {
-      const { data } = await api.post("/auth/login", { email, password });
+      const { data } = await api.post("/auth/login", { identifier, password });
       if (data.token) localStorage.setItem("idgraph_token", data.token);
       setUser(data);
       return { ok: true };
@@ -31,9 +31,12 @@ export function AuthProvider({ children }) {
     }
   };
 
-  const register = async (name, email, password) => {
+  const register = async ({ name, username, password, email }) => {
     try {
-      const { data } = await api.post("/auth/register", { name, email, password });
+      const body = { name, password };
+      if (username) body.username = username;
+      if (email) body.email = email;
+      const { data } = await api.post("/auth/register", body);
       if (data.token) localStorage.setItem("idgraph_token", data.token);
       setUser(data);
       return { ok: true };

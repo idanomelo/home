@@ -65,13 +65,14 @@ def new_id() -> str:
 
 # --- Models ---
 class UserRegister(BaseModel):
-    email: EmailStr
-    password: str
     name: str
+    password: str
+    username: Optional[str] = None
+    email: Optional[EmailStr] = None
 
 
 class UserLogin(BaseModel):
-    email: EmailStr
+    identifier: str  # email ou username
     password: str
 
 
@@ -340,7 +341,8 @@ class VerifyAdminBody(BaseModel):
 
 
 class UserCreate(BaseModel):
-    email: EmailStr
+    email: Optional[EmailStr] = None
+    username: Optional[str] = None
     password: str
     name: str
     role: str = "user"
@@ -349,13 +351,25 @@ class UserCreate(BaseModel):
 # --- Auth Routes ---
 @api_router.post("/auth/register")
 async def register(payload: UserRegister, response: Response):
-    email = payload.email.lower()
-    if await db.users.find_one({"email": email}):
-        raise HTTPException(status_code=400, detail="Email já cadastrado")
+    username = (payload.username or "").lower().strip()
+    email = (payload.email or "").lower().strip() if payload.email else ""
+    if not username and not email:
+        raise HTTPException(status_code=400, detail="Informe usuário ou email")
+    if username and not username.replace("_", "").replace("-", "").replace(".", "").isalnum():
+        raise HTTPException(status_code=400, detail="Usuário deve conter apenas letras, números, _ . -")
+    if not email:
+        email = f"{username}@local.idgraph"
+    if not username:
+        username = email.split("@")[0].lower()
+    # dedupe
+    existing = await db.users.find_one({"$or": [{"email": email}, {"username": username}]})
+    if existing:
+        raise HTTPException(status_code=400, detail="Usuário ou email já cadastrado")
     user_id = new_id()
     doc = {
         "id": user_id,
         "email": email,
+        "username": username,
         "name": payload.name,
         "password_hash": hash_password(payload.password),
         "role": "user",
@@ -364,22 +378,26 @@ async def register(payload: UserRegister, response: Response):
     await db.users.insert_one(doc)
     token = create_access_token(user_id, email)
     set_auth_cookie(response, token)
-    return {"id": user_id, "email": email, "name": payload.name, "role": "user", "token": token}
+    return {"id": user_id, "email": email, "username": username, "name": payload.name, "role": "user", "token": token}
 
 
 @api_router.post("/auth/login")
 async def login(payload: UserLogin, response: Response):
-    email = payload.email.lower()
-    user = await db.users.find_one({"email": email})
+    ident = payload.identifier.lower().strip()
+    user = await db.users.find_one({"$or": [{"email": ident}, {"username": ident}]})
     if not user or not verify_password(payload.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Credenciais inválidas")
     if await is_user_locked(user):
         raise HTTPException(status_code=423, detail="Conta bloqueada temporariamente. Contate o administrador.")
-    token = create_access_token(user["id"], email)
+    token = create_access_token(user["id"], user["email"])
     set_auth_cookie(response, token)
     return {
-        "id": user["id"], "email": user["email"], "name": user["name"],
-        "role": user["role"], "token": token,
+        "id": user["id"],
+        "email": user["email"],
+        "username": user.get("username", ""),
+        "name": user["name"],
+        "role": user["role"],
+        "token": token,
     }
 
 
@@ -609,22 +627,30 @@ async def list_users(_=Depends(require_admin)):
 
 @api_router.post("/users")
 async def create_user(payload: UserCreate, current=Depends(require_admin)):
-    email = payload.email.lower()
+    email = (payload.email or "").lower().strip() if payload.email else ""
+    username = (payload.username or "").lower().strip()
+    if not email and not username:
+        raise HTTPException(400, "Informe usuário ou email")
+    if not email:
+        email = f"{username}@local.idgraph"
+    if not username:
+        username = email.split("@")[0].lower()
     if payload.role not in ("admin", "user"):
         raise HTTPException(400, "Papel inválido")
-    if await db.users.find_one({"email": email}):
-        raise HTTPException(400, "Email já cadastrado")
+    if await db.users.find_one({"$or": [{"email": email}, {"username": username}]}):
+        raise HTTPException(400, "Usuário ou email já cadastrado")
     doc = {
         "id": new_id(),
         "email": email,
+        "username": username,
         "name": payload.name,
         "password_hash": hash_password(payload.password),
         "role": payload.role,
         "created_at": now_iso(),
     }
     await db.users.insert_one(doc)
-    await log_audit(current, "create_user", {"target_id": doc["id"], "email": email, "role": payload.role})
-    return {"id": doc["id"], "email": email, "name": payload.name, "role": payload.role}
+    await log_audit(current, "create_user", {"target_id": doc["id"], "email": email, "username": username, "role": payload.role})
+    return {"id": doc["id"], "email": email, "username": username, "name": payload.name, "role": payload.role}
 
 
 @api_router.delete("/users/{user_id}")
@@ -991,6 +1017,7 @@ async def dashboard_stats(_=Depends(get_current_user)):
 @app.on_event("startup")
 async def startup():
     await db.users.create_index("email", unique=True)
+    await db.users.create_index("username", unique=True, sparse=True)
     await db.clientes.create_index("id", unique=True)
     await db.orcamentos.create_index("id", unique=True)
     await db.pedidos.create_index("id", unique=True)
@@ -1004,16 +1031,20 @@ async def startup():
         await db.users.insert_one({
             "id": new_id(),
             "email": admin_email,
+            "username": admin_email.split("@")[0].lower(),
             "name": "Administrador",
             "password_hash": hash_password(admin_password),
             "role": "admin",
             "created_at": now_iso(),
         })
-    elif not verify_password(admin_password, existing["password_hash"]):
-        await db.users.update_one(
-            {"email": admin_email},
-            {"$set": {"password_hash": hash_password(admin_password)}}
-        )
+    else:
+        updates = {}
+        if not verify_password(admin_password, existing["password_hash"]):
+            updates["password_hash"] = hash_password(admin_password)
+        if not existing.get("username"):
+            updates["username"] = admin_email.split("@")[0].lower()
+        if updates:
+            await db.users.update_one({"email": admin_email}, {"$set": updates})
 
     # Also seed a generic default admin for convenience
     default_email = "admin@idgraph.com"
@@ -1023,11 +1054,14 @@ async def startup():
             await db.users.insert_one({
                 "id": new_id(),
                 "email": default_email,
+                "username": "admin",
                 "name": "Admin Padrão",
                 "password_hash": hash_password("admin123"),
                 "role": "admin",
                 "created_at": now_iso(),
             })
+        elif not default_existing.get("username"):
+            await db.users.update_one({"email": default_email}, {"$set": {"username": "admin"}})
 
 
 @app.on_event("shutdown")
