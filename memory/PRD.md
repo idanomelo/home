@@ -32,9 +32,11 @@ Sistema completo para gestão de empresa gráfica com relatórios imprimíveis e
 - [x] Stripe checkout para pedidos (Flow A sandbox, BRL) + webhook idempotente
 - [x] Autorização por papel (RBAC):
   - Financeiro, Relatórios e Usuários exclusivos para admin
-  - Operações críticas (excluir, alterar status, converter orçamento, movimentar estoque) exigem confirmação por senha do admin (JWT 15 min)
-  - Página /usuarios (admin) para criar, excluir e trocar senha de operadores
+  - Operações críticas exigem confirmação por senha do admin (JWT 15 min)
   - Modal de confirmação global + interceptor Axios com retry automático
+- [x] **Auditoria** completa: coleção `audit_logs` grava usuário/ação/detalhes/timestamp em cada operação crítica; página `/auditoria` (admin) com busca e filtros
+- [x] **Bloqueio de conta**: 5 tentativas erradas em 15 min bloqueiam a conta por 30 min; endpoint `/api/users/locked` lista bloqueados e `/api/users/{id}/unlock` desbloqueia. Login retorna 423 quando bloqueado.
+- [x] **Badge de sessão admin**: contador regressivo no sidebar enquanto a confirmação de 15 min está ativa, com botão para encerrar
 
 ## Backlog / Próximos
 - P1: Emissão de recibos PDF por pedido

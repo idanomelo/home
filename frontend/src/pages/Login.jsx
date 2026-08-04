@@ -93,8 +93,8 @@ export default function Login() {
       {/* Right: hero image */}
       <div className="hidden lg:block relative overflow-hidden">
         <img
-          alt="Gráfica em produção"
-          src="https://images.unsplash.com/photo-1715154470884-1c2be0b0129f?crop=entropy&cs=srgb&fm=jpg&q=85"
+          alt="Impressão em alta qualidade"
+          src="https://images.unsplash.com/photo-1503694978374-8a2fa686963a?crop=entropy&cs=srgb&fm=jpg&q=85"
           className="absolute inset-0 w-full h-full object-cover"
         />
         <div className="absolute inset-0 bg-gradient-to-tr from-zinc-950/80 via-zinc-950/40 to-transparent" />
@@ -107,7 +107,7 @@ export default function Login() {
             <span className="w-3 h-3 rounded-full bg-white"></span>
           </div>
           <h2 className="text-3xl md:text-4xl font-bold tracking-tighter leading-tight max-w-md" style={{ fontFamily: "Outfit, sans-serif" }}>
-            Impressão, controle e produtividade — em cores CMYK.
+            Impressão, controle e produtividade em cores vibrantes.
           </h2>
           <p className="mt-4 text-zinc-300 max-w-md">
             Do orçamento ao acabamento, tudo integrado.

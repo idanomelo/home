@@ -17,6 +17,7 @@ import Estoque from "@/pages/Estoque";
 import Financeiro from "@/pages/Financeiro";
 import Relatorios from "@/pages/Relatorios";
 import Usuarios from "@/pages/Usuarios";
+import Auditoria from "@/pages/Auditoria";
 import PaymentSuccess, { PaymentCancel } from "@/pages/Payment";
 
 function ApiInterceptorBridge() {
@@ -46,6 +47,7 @@ function App() {
                 <Route path="/financeiro" element={<AdminRoute><Financeiro /></AdminRoute>} />
                 <Route path="/relatorios" element={<AdminRoute><Relatorios /></AdminRoute>} />
                 <Route path="/usuarios" element={<AdminRoute><Usuarios /></AdminRoute>} />
+                <Route path="/auditoria" element={<AdminRoute><Auditoria /></AdminRoute>} />
               </Route>
             </Routes>
           </BrowserRouter>

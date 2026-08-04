@@ -274,6 +274,62 @@ async def require_admin_confirmation(request: Request, current=Depends(get_curre
     return current
 
 
+# --- Audit log ---
+async def log_audit(user: dict, action: str, details: dict | None = None):
+    await db.audit_logs.insert_one({
+        "id": new_id(),
+        "user_id": user.get("id", ""),
+        "user_email": user.get("email", ""),
+        "user_role": user.get("role", ""),
+        "action": action,
+        "details": details or {},
+        "timestamp": now_iso(),
+    })
+
+
+# --- Account lockout for admin confirmation attempts ---
+LOCK_ATTEMPTS = 5
+LOCK_WINDOW_MIN = 15
+LOCK_DURATION_MIN = 30
+
+
+async def is_user_locked(user: dict) -> bool:
+    locked_until = user.get("locked_until")
+    if not locked_until:
+        return False
+    try:
+        exp = datetime.fromisoformat(locked_until)
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        return exp > datetime.now(timezone.utc)
+    except Exception:
+        return False
+
+
+async def register_verify_failure(user: dict):
+    now = datetime.now(timezone.utc)
+    await db.verify_admin_attempts.insert_one({
+        "user_id": user["id"],
+        "email": user["email"],
+        "timestamp": now.isoformat(),
+    })
+    window_start = (now - timedelta(minutes=LOCK_WINDOW_MIN)).isoformat()
+    count = await db.verify_admin_attempts.count_documents({
+        "user_id": user["id"],
+        "timestamp": {"$gte": window_start},
+    })
+    if count >= LOCK_ATTEMPTS:
+        locked_until = (now + timedelta(minutes=LOCK_DURATION_MIN)).isoformat()
+        await db.users.update_one({"id": user["id"]}, {"$set": {"locked_until": locked_until}})
+        await log_audit(user, "account_locked", {"attempts": count, "locked_until": locked_until})
+        return True
+    return False
+
+
+async def clear_verify_failures(user_id: str):
+    await db.verify_admin_attempts.delete_many({"user_id": user_id})
+
+
 class VerifyAdminBody(BaseModel):
     password: str
 
@@ -312,6 +368,8 @@ async def login(payload: UserLogin, response: Response):
     user = await db.users.find_one({"email": email})
     if not user or not verify_password(payload.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Credenciais inválidas")
+    if await is_user_locked(user):
+        raise HTTPException(status_code=423, detail="Conta bloqueada temporariamente. Contate o administrador.")
     token = create_access_token(user["id"], email)
     set_auth_cookie(response, token)
     return {
@@ -334,12 +392,45 @@ async def me(current=Depends(get_current_user)):
 @api_router.post("/auth/verify-admin")
 async def verify_admin(body: VerifyAdminBody, current=Depends(get_current_user)):
     """Verifies the provided password against any admin account. Returns short-lived confirmation token."""
+    if await is_user_locked(current):
+        raise HTTPException(status_code=423, detail="Conta bloqueada. Contate o administrador.")
     admins = db.users.find({"role": "admin"})
     async for admin in admins:
         if verify_password(body.password, admin["password_hash"]):
             token = create_admin_confirmation_token(admin["id"])
+            await clear_verify_failures(current["id"])
+            await log_audit(current, "admin_confirmation_granted", {"admin_id": admin["id"]})
             return {"confirmation_token": token, "expires_in": 900}
+    locked = await register_verify_failure(current)
+    await log_audit(current, "admin_confirmation_failed", {"locked": locked})
+    if locked:
+        raise HTTPException(status_code=423, detail="Conta bloqueada por excesso de tentativas.")
     raise HTTPException(status_code=401, detail="Senha de administrador inválida")
+
+
+# --- Audit Logs ---
+@api_router.get("/audit-logs")
+async def list_audit_logs(_=Depends(require_admin), limit: int = 200):
+    docs = await db.audit_logs.find({}, {"_id": 0}).sort("timestamp", -1).to_list(min(limit, 1000))
+    return docs
+
+
+@api_router.get("/users/locked")
+async def list_locked_users(_=Depends(require_admin)):
+    now = now_iso()
+    docs = await db.users.find(
+        {"locked_until": {"$gt": now}},
+        {"_id": 0, "password_hash": 0}
+    ).to_list(200)
+    return docs
+
+
+@api_router.post("/users/{user_id}/unlock")
+async def unlock_user(user_id: str, current=Depends(require_admin)):
+    await db.users.update_one({"id": user_id}, {"$unset": {"locked_until": ""}})
+    await db.verify_admin_attempts.delete_many({"user_id": user_id})
+    await log_audit(current, "user_unlocked", {"target_user_id": user_id})
+    return {"ok": True}
 
 
 # --- User Management (admin only) ---
@@ -350,7 +441,7 @@ async def list_users(_=Depends(require_admin)):
 
 
 @api_router.post("/users")
-async def create_user(payload: UserCreate, _=Depends(require_admin)):
+async def create_user(payload: UserCreate, current=Depends(require_admin)):
     email = payload.email.lower()
     if payload.role not in ("admin", "user"):
         raise HTTPException(400, "Papel inválido")
@@ -365,6 +456,7 @@ async def create_user(payload: UserCreate, _=Depends(require_admin)):
         "created_at": now_iso(),
     }
     await db.users.insert_one(doc)
+    await log_audit(current, "create_user", {"target_id": doc["id"], "email": email, "role": payload.role})
     return {"id": doc["id"], "email": email, "name": payload.name, "role": payload.role}
 
 
@@ -375,6 +467,7 @@ async def delete_user(user_id: str, current=Depends(require_admin)):
     result = await db.users.delete_one({"id": user_id})
     if result.deleted_count == 0:
         raise HTTPException(404, "Usuário não encontrado")
+    await log_audit(current, "delete_user", {"target_user_id": user_id})
     return {"ok": True}
 
 
@@ -383,13 +476,14 @@ class UserPasswordUpdate(BaseModel):
 
 
 @api_router.put("/users/{user_id}/password")
-async def update_user_password(user_id: str, body: UserPasswordUpdate, _=Depends(require_admin)):
+async def update_user_password(user_id: str, body: UserPasswordUpdate, current=Depends(require_admin)):
     result = await db.users.update_one(
         {"id": user_id},
         {"$set": {"password_hash": hash_password(body.password)}}
     )
     if result.matched_count == 0:
         raise HTTPException(404, "Usuário não encontrado")
+    await log_audit(current, "update_user_password", {"target_user_id": user_id})
     return {"ok": True}
 
 
@@ -430,8 +524,10 @@ async def update_cliente(cliente_id: str, payload: ClienteCreate, _=Depends(get_
 
 
 @api_router.delete("/clientes/{cliente_id}")
-async def delete_cliente(cliente_id: str, _=Depends(require_admin_confirmation)):
+async def delete_cliente(cliente_id: str, current=Depends(require_admin_confirmation)):
+    existing = await db.clientes.find_one({"id": cliente_id}, {"_id": 0})
     await db.clientes.delete_one({"id": cliente_id})
+    await log_audit(current, "delete_cliente", {"cliente_id": cliente_id, "nome": existing.get("nome") if existing else None})
     return {"ok": True}
 
 
@@ -465,22 +561,25 @@ async def create_orcamento(payload: OrcamentoCreate, _=Depends(get_current_user)
 
 
 @api_router.put("/orcamentos/{orc_id}/status")
-async def update_orcamento_status(orc_id: str, body: dict, _=Depends(require_admin_confirmation)):
+async def update_orcamento_status(orc_id: str, body: dict, current=Depends(require_admin_confirmation)):
     status = body.get("status")
     if status not in ("pendente", "aprovado", "rejeitado"):
         raise HTTPException(400, "Status inválido")
     await db.orcamentos.update_one({"id": orc_id}, {"$set": {"status": status}})
+    await log_audit(current, "update_orcamento_status", {"orc_id": orc_id, "status": status})
     return {"ok": True}
 
 
 @api_router.delete("/orcamentos/{orc_id}")
-async def delete_orcamento(orc_id: str, _=Depends(get_current_user)):
+async def delete_orcamento(orc_id: str, current=Depends(require_admin_confirmation)):
+    existing = await db.orcamentos.find_one({"id": orc_id}, {"_id": 0})
     await db.orcamentos.delete_one({"id": orc_id})
+    await log_audit(current, "delete_orcamento", {"orc_id": orc_id, "numero": existing.get("numero") if existing else None})
     return {"ok": True}
 
 
 @api_router.post("/orcamentos/{orc_id}/converter", response_model=Pedido)
-async def converter_orcamento(orc_id: str, _=Depends(require_admin_confirmation)):
+async def converter_orcamento(orc_id: str, current=Depends(require_admin_confirmation)):
     orc = await db.orcamentos.find_one({"id": orc_id}, {"_id": 0})
     if not orc:
         raise HTTPException(404, "Orçamento não encontrado")
@@ -507,6 +606,7 @@ async def converter_orcamento(orc_id: str, _=Depends(require_admin_confirmation)
         pedido_id=pedido.id,
     )
     await db.financeiro.insert_one(fin.model_dump())
+    await log_audit(current, "converter_orcamento", {"orc_id": orc_id, "pedido_id": pedido.id, "numero": numero, "total": orc["total"]})
     return pedido
 
 
@@ -549,7 +649,7 @@ async def create_pedido(payload: PedidoCreate, _=Depends(get_current_user)):
 
 
 @api_router.put("/pedidos/{pedido_id}/status")
-async def update_pedido_status(pedido_id: str, payload: PedidoStatusUpdate, _=Depends(require_admin_confirmation)):
+async def update_pedido_status(pedido_id: str, payload: PedidoStatusUpdate, current=Depends(require_admin_confirmation)):
     update = {}
     if payload.status_producao:
         if payload.status_producao not in ("aguardando", "imprimindo", "acabamento", "finalizado"):
@@ -562,13 +662,16 @@ async def update_pedido_status(pedido_id: str, payload: PedidoStatusUpdate, _=De
     if not update:
         raise HTTPException(400, "Nenhuma alteração")
     await db.pedidos.update_one({"id": pedido_id}, {"$set": update})
+    await log_audit(current, "update_pedido_status", {"pedido_id": pedido_id, **update})
     return {"ok": True}
 
 
 @api_router.delete("/pedidos/{pedido_id}")
-async def delete_pedido(pedido_id: str, _=Depends(require_admin_confirmation)):
+async def delete_pedido(pedido_id: str, current=Depends(require_admin_confirmation)):
+    existing = await db.pedidos.find_one({"id": pedido_id}, {"_id": 0})
     await db.pedidos.delete_one({"id": pedido_id})
     await db.financeiro.delete_many({"pedido_id": pedido_id})
+    await log_audit(current, "delete_pedido", {"pedido_id": pedido_id, "numero": existing.get("numero") if existing else None})
     return {"ok": True}
 
 
@@ -623,16 +726,17 @@ async def list_financeiro(_=Depends(require_admin)):
 
 
 @api_router.post("/financeiro", response_model=Financeiro)
-async def create_financeiro(payload: FinanceiroCreate, _=Depends(require_admin)):
+async def create_financeiro(payload: FinanceiroCreate, current=Depends(require_admin)):
     if payload.tipo not in ("receber", "pagar"):
         raise HTTPException(400, "Tipo inválido")
     obj = Financeiro(**payload.model_dump())
     await db.financeiro.insert_one(obj.model_dump())
+    await log_audit(current, "create_financeiro", {"id": obj.id, "tipo": obj.tipo, "valor": obj.valor})
     return obj
 
 
 @api_router.put("/financeiro/{fin_id}/pagar")
-async def pagar_financeiro(fin_id: str, _=Depends(require_admin)):
+async def pagar_financeiro(fin_id: str, current=Depends(require_admin)):
     existing = await db.financeiro.find_one({"id": fin_id}, {"_id": 0})
     if not existing:
         raise HTTPException(404, "Lançamento não encontrado")
@@ -645,12 +749,15 @@ async def pagar_financeiro(fin_id: str, _=Depends(require_admin)):
             {"id": existing["pedido_id"]},
             {"$set": {"status_pagamento": "pago"}}
         )
+    await log_audit(current, "pagar_financeiro", {"id": fin_id, "valor": existing["valor"], "descricao": existing.get("descricao")})
     return {"ok": True}
 
 
 @api_router.delete("/financeiro/{fin_id}")
-async def delete_financeiro(fin_id: str, _=Depends(require_admin)):
+async def delete_financeiro(fin_id: str, current=Depends(require_admin)):
+    existing = await db.financeiro.find_one({"id": fin_id}, {"_id": 0})
     await db.financeiro.delete_one({"id": fin_id})
+    await log_audit(current, "delete_financeiro", {"id": fin_id, "descricao": existing.get("descricao") if existing else None})
     return {"ok": True}
 
 

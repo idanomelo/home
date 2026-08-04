@@ -1,8 +1,9 @@
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useState } from "react";
-import { LayoutDashboard, Users, FileText, ShoppingCart, Layers, Package, DollarSign, BarChart3, LogOut, Menu, X, ShieldCheck, UserCog } from "lucide-react";
+import { LayoutDashboard, Users, FileText, ShoppingCart, Layers, Package, DollarSign, BarChart3, LogOut, Menu, X, ShieldCheck, UserCog, ScrollText, Timer } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { useAuth } from "@/context/AuthContext";
+import { useAdminConfirm } from "@/context/AdminConfirmContext";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 
@@ -19,7 +20,42 @@ const adminMenu = [
   { to: "/financeiro", label: "Financeiro", icon: DollarSign, testid: "nav-financeiro", adminOnly: true },
   { to: "/relatorios", label: "Relatórios", icon: BarChart3, testid: "nav-relatorios", adminOnly: true },
   { to: "/usuarios", label: "Usuários", icon: UserCog, testid: "nav-usuarios", adminOnly: true },
+  { to: "/auditoria", label: "Auditoria", icon: ScrollText, testid: "nav-auditoria", adminOnly: true },
 ];
+
+function fmtTime(s) {
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+}
+
+function AdminSessionBadge() {
+  const { active, secondsLeft, revoke } = useAdminConfirm() || {};
+  if (!active) return null;
+  return (
+    <div
+      data-testid="admin-session-badge"
+      className="mb-3 px-3 py-2 rounded-md border border-[#E00073]/30 bg-[#E00073]/5 flex items-center justify-between gap-2"
+    >
+      <div className="flex items-center gap-2 min-w-0">
+        <ShieldCheck size={14} className="text-[#E00073] shrink-0" />
+        <div className="min-w-0">
+          <div className="text-[10px] uppercase font-bold tracking-widest text-[#E00073]">Sessão Admin</div>
+          <div className="flex items-center gap-1 text-xs font-mono text-zinc-800">
+            <Timer size={12} /> {fmtTime(secondsLeft)}
+          </div>
+        </div>
+      </div>
+      <button
+        data-testid="revoke-admin-session"
+        onClick={revoke}
+        className="text-[10px] uppercase font-bold text-zinc-500 hover:text-zinc-900 tracking-widest"
+      >
+        Encerrar
+      </button>
+    </div>
+  );
+}
 
 export default function Layout() {
   const { user, logout } = useAuth();
@@ -60,6 +96,7 @@ export default function Layout() {
           ))}
         </nav>
         <div className="p-4 border-t border-zinc-200">
+          <AdminSessionBadge />
           <div className="flex items-center justify-between mb-2">
             <div className="text-xs text-zinc-500 truncate">{user?.email}</div>
             {isAdmin && <Badge className="bg-[#E00073] text-white text-[10px] h-4">ADMIN</Badge>}
@@ -79,6 +116,7 @@ export default function Layout() {
         </div>
         {open && (
           <nav className="border-t border-zinc-200 p-3 space-y-1 bg-white">
+            <AdminSessionBadge />
             {menu.map((m) => (
               <NavLink
                 key={m.to}
