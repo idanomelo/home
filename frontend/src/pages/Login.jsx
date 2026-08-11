@@ -216,8 +216,8 @@ export default function Login() {
       {/* Right: hero image */}
       <div className="hidden lg:block relative overflow-hidden">
         <img
-          alt="Impressão em alta qualidade"
-          src="https://images.unsplash.com/photo-1503694978374-8a2fa686963a?crop=entropy&cs=srgb&fm=jpg&q=85"
+          alt="Sistema IDGraph"
+          src="https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRr-uvkMKmKKWJLV26YZWi1f-osQKtZduWp5rFliMkNAg&s=10"
           className="absolute inset-0 w-full h-full object-cover"
         />
         <div className="absolute inset-0 bg-gradient-to-tr from-zinc-950/80 via-zinc-950/40 to-transparent" />
